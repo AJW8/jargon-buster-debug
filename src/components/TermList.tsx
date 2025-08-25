@@ -49,7 +49,7 @@ export function TermList({ searchQuery, filter }: TermListProps) {
   const filteredTerms = terms.filter(term => {
     const matchesFilter = filter === 'understood' ? term.understood : !term.understood;
     // Logical Error: Search is case-sensitive instead of case-insensitive
-    const matchesSearch = searchQuery.trim() === '' || term.term.includes(searchQuery.trim());
+    const matchesSearch = searchQuery.trim() === '' || term.term.toLowerCase().includes(searchQuery.trim().toLowerCase());
     return matchesFilter && matchesSearch;
   });
 
