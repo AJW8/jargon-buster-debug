@@ -1,129 +1,167 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { Term, TermContextType } from '../types';
+import { createContext, useContext, useState, useEffect, ReactNode } from 'react'
+import { supabase } from '../lib/supabase'
+import { useAuth } from '../hooks/useAuth'
 
-const API_URL = '/api';
+// Update your Term interface to match Supabase schema
+export interface Term {
+  id: string
+  term: string
+  definition?: string
+  understood: boolean
+  date_added: string
+  date_understood?: string
+  initial_thoughts?: string
+  notes?: string
+  eli5?: string
+  user_id: string
+}
 
-const TermContext = createContext<TermContextType | undefined>(undefined);
+interface TermContextType {
+  terms: Term[]
+  loading: boolean
+  addTerm: (term: Omit<Term, 'id' | 'user_id' | 'date_added'>) => Promise<void>
+  updateTerm: (id: string, updates: Partial<Term>) => Promise<void>
+  toggleUnderstood: (id: string) => Promise<void>
+  deleteTerm: (id: string) => Promise<void>
+  searchTerm: string
+  setSearchTerm: (term: string) => void
+}
 
-export function TermProvider({ children }: { children: React.ReactNode }) {
-  const [terms, setTerms] = useState<Term[]>([]);
+const TermContext = createContext<TermContextType | undefined>(undefined)
 
+export const useTerms = () => {
+  const context = useContext(TermContext)
+  if (context === undefined) {
+    throw new Error('useTerms must be used within a TermProvider')
+  }
+  return context
+}
+
+export const TermProvider = ({ children }: { children: ReactNode }) => {
+  const [terms, setTerms] = useState<Term[]>([])
+  const [loading, setLoading] = useState(true)
+  const [searchTerm, setSearchTerm] = useState('')
+  const { user } = useAuth()
+
+  // Fetch terms when user is available
   useEffect(() => {
-    fetchTerms();
-  }, []);
+    if (user) {
+      fetchTerms()
+    }
+  }, [user])
 
   const fetchTerms = async () => {
     try {
-      const response = await fetch(`${API_URL}/terms`);
-      const data = await response.json();
-      setTerms(data);
-    } catch (error) {
-      console.error('Error fetching terms:', error);
-    }
-  };
+      setLoading(true)
+      const { data, error } = await supabase
+        .from('terms')
+        .select('*')
+        .order('date_added', { ascending: false })
 
-  const addTerm = async (term: string, definition: string = '', initialThoughts: string = '') => {
-    const newTerm = {
-      id: crypto.randomUUID(),
-      term,
-      definition,
-      initialThoughts,
-      understood: false,
-      dateAdded: new Date().toISOString()
-    };
+      if (error) {
+        console.error('Error fetching terms:', error)
+        return
+      }
+
+      setTerms(data || [])
+    } catch (error) {
+      console.error('Error fetching terms:', error)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const addTerm = async (termData: Omit<Term, 'id' | 'user_id' | 'date_added'>) => {
+    if (!user) return
 
     try {
-      const response = await fetch(`${API_URL}/terms`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newTerm)
-      });
+      const { data, error } = await supabase
+        .from('terms')
+        .insert({
+          ...termData,
+          user_id: user.id,
+          date_added: new Date().toISOString(),
+        })
+        .select()
 
-      if (response.ok) {
-        setTerms(prev => [...prev, newTerm]);
+      if (error) {
+        console.error('Error adding term:', error)
+        return
+      }
+
+      if (data) {
+        setTerms(prev => [data[0], ...prev])
       }
     } catch (error) {
-      console.error('Error adding term:', error);
+      console.error('Error adding term:', error)
     }
-  };
+  }
 
-  const updateTerm = async (id: string, term: string, definition: string, notes?: string, eli5?: string) => {
+  const updateTerm = async (id: string, updates: Partial<Term>) => {
     try {
-      const response = await fetch(`${API_URL}/terms/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ term, definition, notes, eli5 })
-      });
+      const { data, error } = await supabase
+        .from('terms')
+        .update(updates)
+        .eq('id', id)
+        .select()
 
-      if (response.ok) {
-        setTerms(prev => prev.map(t => 
-          t.id === id ? { ...t, term, definition, notes, eli5 } : t
-        ));
+      if (error) {
+        console.error('Error updating term:', error)
+        return
+      }
+
+      if (data) {
+        setTerms(prev => prev.map(term => 
+          term.id === id ? { ...term, ...data[0] } : term
+        ))
       }
     } catch (error) {
-      console.error('Error updating term:', error);
+      console.error('Error updating term:', error)
     }
-  };
+  }
 
   const toggleUnderstood = async (id: string) => {
-    const term = terms.find(t => t.id === id);
-    if (!term) return;
+    const term = terms.find(t => t.id === id)
+    if (!term) return
 
-    const newUnderstood = !term.understood;
-    const dateUnderstood = newUnderstood ? new Date().toISOString() : null;
-
-    try {
-      const response = await fetch(`${API_URL}/terms/${id}/toggle`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          understood: newUnderstood,
-          dateUnderstood
-        })
-      });
-
-      if (response.ok) {
-        setTerms(prev => prev.map(term => {
-          if (term.id === id) {
-            return {
-              ...term,
-              understood: newUnderstood,
-              dateUnderstood: dateUnderstood || undefined
-            };
-          }
-          return term;
-        }));
-      }
-    } catch (error) {
-      console.error('Error toggling understood status:', error);
+    const updates = {
+      understood: !term.understood,
+      date_understood: !term.understood ? new Date().toISOString() : null
     }
-  };
+
+    await updateTerm(id, updates)
+  }
 
   const deleteTerm = async (id: string) => {
     try {
-      const response = await fetch(`${API_URL}/terms/${id}`, {
-        method: 'DELETE'
-      });
+      const { error } = await supabase
+        .from('terms')
+        .delete()
+        .eq('id', id)
 
-      if (response.ok) {
-        setTerms(prev => prev.filter(term => term.id !== id));
+      if (error) {
+        console.error('Error deleting term:', error)
+        return
       }
+
+      setTerms(prev => prev.filter(term => term.id !== id))
     } catch (error) {
-      console.error('Error deleting term:', error);
+      console.error('Error deleting term:', error)
     }
-  };
+  }
 
   return (
-    <TermContext.Provider value={{ terms, addTerm, updateTerm, toggleUnderstood, deleteTerm }}>
+    <TermContext.Provider value={{
+      terms,
+      loading,
+      addTerm,
+      updateTerm,
+      toggleUnderstood,
+      deleteTerm,
+      searchTerm,
+      setSearchTerm,
+    }}>
       {children}
     </TermContext.Provider>
-  );
-}
-
-export function useTerms() {
-  const context = useContext(TermContext);
-  if (context === undefined) {
-    throw new Error('useTerms must be used within a TermProvider');
-  }
-  return context;
+  )
 }

@@ -30,3 +30,7 @@ server/terms.db
 # Repomix
 repomix*
 .env
+
+# Add to your .gitignore file
+.env.local
+.env*.local
